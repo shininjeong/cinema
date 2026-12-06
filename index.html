@@ -770,7 +770,7 @@ function updateSoundBtn(){ $('hSound').textContent = scr.sound ? '소리 끄기'
    7) 물리 (Rapier) · 걷기
    ===================================================================== */
 let world, body, pcol, cc;
-const P = { vy: 0, grounded: false, yaw: 0, pitch: 0, keys: {}, auto: null, autoIdx: 0, stuckT: 0, lastPos: new THREE.Vector3() };
+const P = { vy: 0, grounded: false, yaw: 0, pitch: 0, keys: {}, tapUntil: {}, auto: null, autoIdx: 0, stuckT: 0, lastPos: new THREE.Vector3() };
 const CAP_HH = 0.56, CAP_R = 0.22, FEET_OFF = CAP_HH + CAP_R;
 function buildPhysics() {
   world = new RAPIER.World({ x:0, y:-9.81, z:0 }); world.timestep = 1/60;
@@ -902,21 +902,36 @@ function goHome() { P.auto = null; state.seated = null; state.entryTicket = null
    9) 입력
    ===================================================================== */
 const drag = { on: false, x: 0, y: 0, target: null };
-canvas.addEventListener('pointerdown', e => { if (!['walk','auto','seated'].includes(state.mode)) return; drag.on = true; drag.x = e.clientX; drag.y = e.clientY; drag.target = 'main'; canvas.setPointerCapture(e.pointerId); canvas.focus(); });
+canvas.addEventListener('pointerdown', e => { canvas.focus({ preventScroll: true }); if (!['walk','auto','seated'].includes(state.mode)) return; drag.on = true; drag.x = e.clientX; drag.y = e.clientY; drag.target = 'main'; canvas.setPointerCapture(e.pointerId); canvas.focus(); });
 canvas.addEventListener('pointermove', e => { if (!drag.on || drag.target !== 'main') return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
   P.yaw -= dx*0.0042; P.pitch = Math.max(-1.35, Math.min(1.35, P.pitch - dy*0.0042));
   if (state.mode === 'seated') { P.yaw = Math.max(-1.9, Math.min(1.9, P.yaw)); P.pitch = Math.max(-0.8, Math.min(1.3, P.pitch)); } });
 canvas.addEventListener('pointerup', () => drag.on = false); canvas.addEventListener('pointercancel', () => drag.on = false);
+// 키 입력: 한글 입력 상태(ㅈㅁㄴㅇ)·입력기 처리 중(keyCode 229)에도 WASD로 인식하고, 짧게 톡 누른 키도 한 걸음 움직이게
+const KEY_BY_CHAR = { w:'KeyW', a:'KeyA', s:'KeyS', d:'KeyD', e:'KeyE', 'ㅈ':'KeyW', 'ㅉ':'KeyW', 'ㅁ':'KeyA', 'ㄴ':'KeyS', 'ㅇ':'KeyD', 'ㄷ':'KeyE', 'ㄸ':'KeyE' };
+const KEY_BY_NUM = { 87:'KeyW', 65:'KeyA', 83:'KeyS', 68:'KeyD', 69:'KeyE', 16:'ShiftLeft', 37:'ArrowLeft', 38:'ArrowUp', 39:'ArrowRight', 40:'ArrowDown', 27:'Escape' };
+function keyId(e) {
+  if (e.code && e.code !== 'Unidentified') return e.code;
+  return KEY_BY_CHAR[(e.key || '').toLowerCase()] || KEY_BY_NUM[e.keyCode] || '';
+}
+const isTyping = t => !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+const MOVE_KEYS = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+const keyOn = id => !!P.keys[id] || performance.now() < (P.tapUntil[id] || 0);
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
-  P.keys[e.code] = true;
-  const moveKey = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code);
-  if (moveKey && state.mode === 'auto') { P.auto = null; setMode('walk'); }
-  if (e.code === 'KeyE') { if (state.mode === 'walk') { const s = nearestSeat(); if (s) sit(s); } else if (state.mode === 'seated') stand(); }
-  if (e.code === 'Escape' && state.mode === 'seated') stand();
-});
-addEventListener('keyup', e => { P.keys[e.code] = false; });
+  if (isTyping(e.target)) return;
+  const id = keyId(e); if (!id) return;
+  const playing = ['walk','auto','seated'].includes(state.mode);
+  if (playing && (MOVE_KEYS.includes(id) || id === 'KeyE' || id.startsWith('Shift'))) e.preventDefault();
+  P.keys[id] = true; P.tapUntil[id] = performance.now() + 180;
+  if (MOVE_KEYS.includes(id) && state.mode === 'auto') { P.auto = null; setMode('walk'); }
+  if (id === 'KeyE' && !e.repeat) { if (state.mode === 'walk') { const s = nearestSeat(); if (s) sit(s); } else if (state.mode === 'seated') stand(); }
+  if (id === 'Escape' && state.mode === 'seated') stand();
+}, true);
+addEventListener('keyup', e => { const id = keyId(e); if (id) P.keys[id] = false; if (id.startsWith('Shift')) { P.keys.ShiftLeft = P.keys.ShiftRight = false; } }, true);
 addEventListener('blur', () => { P.keys = {}; });
+document.addEventListener('visibilitychange', () => { if (document.hidden) P.keys = {}; });
+// HUD 버튼을 누른 뒤에도 키보드가 3D 화면으로 바로 돌아오게
+document.querySelectorAll('#hud button').forEach(b => b.addEventListener('click', () => setTimeout(() => canvas.focus({ preventScroll: true }), 0)));
 $('hStand').onclick = stand; $('hMotion').onclick = () => { motionOn = !motionOn; $('hMotion').textContent = motionOn ? '4DX 모션 끄기' : '4DX 모션 켜기'; toast(motionOn ? '4DX 의자 움직임을 켰어요 (체험용 흉내)' : '4DX 의자 움직임을 껐어요', 1600); }; $('hAuto').onclick = resumeAuto; $('hUpload').onclick = () => $('file').click();
 $('hSound').onclick = toggleSound; $('hReset').onclick = () => resetScreen(); $('hExit').onclick = goHome;
 $('file').onchange = e => { loadFile(e.target.files[0]); e.target.value = ''; };
@@ -1099,12 +1114,13 @@ function frame() {
   physAcc = Math.min(0.25, physAcc + rawDt); let nSub = 0; 
   while (physAcc >= 1/60 && nSub < 10) { physAcc -= 1/60; nSub++; }
   if (m === 'walk') {
-    const k = P.keys; let ix = (k.KeyD||k.ArrowRight?1:0) - (k.KeyA||k.ArrowLeft?1:0), iz = (k.KeyS||k.ArrowDown?1:0) - (k.KeyW||k.ArrowUp?1:0);
-    const run = k.ShiftLeft || k.ShiftRight; let wx = 0, wz = 0;
+    let ix = (keyOn('KeyD')||keyOn('ArrowRight')?1:0) - (keyOn('KeyA')||keyOn('ArrowLeft')?1:0), iz = (keyOn('KeyS')||keyOn('ArrowDown')?1:0) - (keyOn('KeyW')||keyOn('ArrowUp')?1:0);
+    const run = P.keys.ShiftLeft || P.keys.ShiftRight; let wx = 0, wz = 0;
     if (ix || iz) { const l = Math.hypot(ix, iz); ix/=l; iz/=l; wx = Math.cos(P.yaw)*ix + Math.sin(P.yaw)*iz; wz = -Math.sin(P.yaw)*ix + Math.cos(P.yaw)*iz; }
     for (let i=0;i<nSub;i++) physStep(1/60, wx, wz, run ? 3.4 : 1.45);
     const s = nearestSeat(); const pr = $('prompt');
-    if (s) { const sold = state.sold.has(s.id); pr.textContent = sold ? `${s.id} · 판매된 좌석이라 앉을 수 없어요` : `E  ${s.id}에 앉기`; pr.classList.toggle('bad', sold); show(pr, true); } else show(pr, false);
+    if (!document.hasFocus()) { pr.textContent = '화면을 한 번 클릭하면 키보드로 걸을 수 있어요'; pr.classList.remove('bad'); show(pr, true); }
+    else if (s) { const sold = state.sold.has(s.id); pr.textContent = sold ? `${s.id} · 판매된 좌석이라 앉을 수 없어요` : `E  ${s.id}에 앉기`; pr.classList.toggle('bad', sold); show(pr, true); } else show(pr, false);
   } else show('prompt', false);
   if (m === 'auto') { let r = 'moving'; for (let i=0;i<nSub && r==='moving';i++) r = autoTick(1/60); if (r === 'arrived') sit(state.entryTicket ? SEAT_BY_ID[state.entryTicket.seats[0]] : nearestSeat()); else if (r === 'stuck') { P.auto = null; setMode('walk'); toast('길이 막혔어요 · 직접 걸어 보세요'); } }
   if (m === 'walk' || m === 'auto') { const f = feet(); cam.position.set(f.x, f.y + DIM.eyeStanding + Math.sin(now/170)*0.008*(P.keys.KeyW?1:0), f.z); cam.rotation.set(P.pitch, P.yaw, 0); cam.fov = 66; }
